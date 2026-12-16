@@ -213,6 +213,30 @@ The final pull-and-commit matters: APEX normalises things on import, and you wan
 
 **The only way to lose work solo** is editing in *both* places without a pull in between — Builder changes made after your last pull are erased by the next push. The "pull first" habit at the top of file work eliminates it, and the push script now enforces it: pull stamps its date into `tmp/.pulled-<app>`, and push runs `apex list -changesSince <that date>` first (a seconds-long catalog query, not an export). If the app changed in the Builder since the pull, push shows what changed and asks before importing. The check is day-granular, so a same-day push can list your own activity — read the list, then answer. For extra caution (production promotes, or before a risky replace), `push.sh -backup` / `push.ps1 -Backup` also takes a full split export of the *current* target into `tmp/backup-<app>-<timestamp>/` before importing — minutes on a big app, so it is a flag, not the default; on a clean drift check, git's last pull commit is already an importable copy of the target. If you do slip: the extension's Export-Before-Import snapshot (in `apex-exports/`) has the Builder version; diff, unify, re-import.
 
+### Page changes: single-page imports (the default)
+
+A change to an existing page ships as one page file, not a full push. You export only that page, a dated generator changes it, you install that one file, and a script checks the result and puts the old page back if anything is wrong. The rest of the app is never imported, so a Builder change on another page can't be erased, and a bad page is reverted in seconds. Full method, file layout and a skeleton generator: `page-imports/README.md`.
+
+```bash
+scripts/page-import.sh export 71          # -> page-imports/App<ID>/export/f<ID>_page_071_<stamp>.sql
+# write (or have the agent write) page-imports/App<ID>/pages/_generator/gen_page_00071_<stamp>.py
+scripts/page-build.sh page-imports/App<ID>/pages/_generator/gen_page_00071_<stamp>.py
+# add the entry to page_00071_versions.md, then commit export + generator + page files + versions file
+scripts/page-import.sh install page-imports/App<ID>/pages/page_00071_<stamp>.sql
+scripts/pull.sh && git add -A && git commit -m "chore(apex): pull after page import (p71)"
+```
+
+`install` refuses when the files aren't committed, or when page 71 changed in the Builder since the export (installing would erase that change: export again and make a new generator; `-force` overrides after you have read the diff it shows). Otherwise it installs the file as the parsing schema and checks four things:
+
+1. The install returned no error.
+2. Every component the file creates (page, regions, items, buttons, processes, validations, dynamic actions, grid columns) is in `apex_application_page_*` with the expected type and parent region, and nothing else is.
+3. The page opens. It is rendered inside the database for a test user, `PAGE_IMPORT_CHECK` (change it with `PAGE_CHECK_USER`), through `apex_session.create_session` and `wwv_flow.show`. No password is stored or needed. A page behind an authorization scheme refuses that user; this is noted, not failed. Opening runs the page's before-header processes, as a real visit would.
+4. `apex_workspace_activity_log` has no errors for the page since the install.
+
+If any check fails, it installs the page's revert file (the export, unchanged) and runs the same checks on that. Every step goes to `tmp/page-imports.log`, and the script prints the Install and Revert lines it used. `page-import.sh verify <file>` reruns the checks; `page-import.sh revert <file>` puts the page back by hand. The same buttons are in the menu (`e`, `b`, `i`, `r`) and the GUI (**Single-page import** row). On Windows, `page-import.ps1` runs the bash script through WSL or Git Bash.
+
+Use a full push instead for shared components (LOVs, lists, templates, authorization schemes), application settings, new pages that need app-level wiring (navigation menu, breadcrumbs), and promotes. A migration the page needs still runs first.
+
 ### Database code — two tiers, pick by project
 
 APEXlang does not version database objects; that half needs its own mechanism.
@@ -320,21 +344,22 @@ The constraint matters: without it, agents "helpfully" refactor neighbors while 
 
 **No standalone SQLcl on a machine?** The VS Code extension bundles one: `~/.vscode/extensions/oracle.sql-developer-<version>/dbtools/sqlcl/bin/sql` (Windows: same path under `C:\Users\<user>\.vscode\...`, `sql.exe`). Fine as a fallback for the scripts; the standalone install from `setup-prereqs.sh` is still preferred (predictable path, updated on your schedule).
 
-### 3c. Agent mode: letting the agent pull, push and update while you're away
+### 3c. Agent mode: letting the agent pull, push, update and import pages while you're away
 
 When you drive Claude Code from your phone (the desktop app's remote session, or any session you can type into), you can hand the agent the buttons for a few hours instead of exposing the GUI through a tunnel. Type this in the chat:
 
 ```
 agent mode on                  # 8 hours: pull + push + update from template
 agent mode on 4h pull push     # pick the time and what is allowed
-agent mode on 12h all          # all = pull, push, update, migrate
+agent mode on 4h pull pages    # single-page imports, and the pull after each
+agent mode on 12h all          # all = pull, push, update, migrate, pages
 agent mode status
 agent mode off
 ```
 
 The command must start the message. A short lead-in is fine (`ok agent mode on`, `yes, agent mode off`), but a sentence that only mentions agent mode does nothing. Anything on the following lines still goes to the agent (`agent mode on 4h` + newline + `pull, add a Status column to page 10, push`). At the keyboard, `python3 scripts/agent-mode.py on 8h` does the same. Maximum 24h; renew from the chat at any time.
 
-**How it works.** A `UserPromptSubmit` hook in `.claude/settings.json` runs `scripts/agent-mode.py`, which writes a time-limited token to `tmp/.agent-mode` (gitignored). That hook fires only for prompts you submit, so nothing the agent reads (a web page, a file, a database row) can switch the mode on. The agent then runs `scripts/agent-run.sh pull|push|update|migrate`, which checks the token on every call. The deny rules for `pull.sh`, `push.sh`, `migrate.sh` and the rest stay in force, mode or not; the agent never runs them directly. The agent is also denied any command that names the switch or the token.
+**How it works.** A `UserPromptSubmit` hook in `.claude/settings.json` runs `scripts/agent-mode.py`, which writes a time-limited token to `tmp/.agent-mode` (gitignored). That hook fires only for prompts you submit, so nothing the agent reads (a web page, a file, a database row) can switch the mode on. The agent then runs `scripts/agent-run.sh pull|push|update|migrate|pages-export|pages-install`, which checks the token on every call. The deny rules for `pull.sh`, `push.sh`, `migrate.sh`, `page-import.sh` and the rest stay in force, mode or not; the agent never runs them directly. The agent is also denied any command that names the switch or the token.
 
 **What it does unattended.** Wherever the human scripts would ask you, `agent-run.sh` refuses and says why:
 
@@ -345,6 +370,7 @@ The command must start the message. A short lead-in is fine (`ok agent mode on`,
 | Push | Pushes committed work only, so every push is a git commit you can read and revert. Drift check is exact: a fresh export compared file by file with the baseline, instead of the day-granular check that has to ask. Then the usual validation gate and import, then a pull so the repo matches the Builder. |
 | Update | Clean tree only; accepts the stamped defaults; flags any change to `.claude/settings.json` and `*.template.new` files. |
 | Migrate | Only when you named `migrate`; only files under `db/migrations/`, and only when everything under `db/` (the sources a migration includes) is committed. Ledger and compile gate as usual. |
+| Pages | Only when you named `pages`. `pages-export` writes only under `page-imports/`. `pages-install` installs one committed page file of the default app, after the drift check, and verifies it; a failed check reverts the page by itself. Then it pulls when `pull` is allowed too; otherwise it clears the push baseline and asks you to pull. Never promotes. |
 
 Every action is logged to `tmp/agent-runs.log`. The agent reports each push in the chat (commits, pages, result), and the git log holds the rest.
 

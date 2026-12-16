@@ -16,6 +16,8 @@
       "Bash(*refresh-ro-grants.ps1*)",
       "Bash(*promote.sh*)",
       "Bash(*promote.ps1*)",
+      "Bash(*page-import.sh*)",
+      "Bash(*page-import.ps1*)",
       "Bash(*agent-mode.py*)",
       "Bash(*.agent-mode*)",
       "Edit(**/.agent-mode*)",
@@ -28,6 +30,7 @@
       "Bash(*apex-validate.sh*)",
       "Bash(*apex-validate.ps1*)",
       "Bash(*agent-run.sh*)",
+      "Bash(*page-build.sh*)",
       "Bash(python3*)"
     ]
   },

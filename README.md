@@ -19,6 +19,12 @@
    Repos with several apps under `apex/` get an app dropdown in the panel
    (ids read from each app's `deployments/*.json`).
 
+   Changing one page? Ship it as a single-page import: export the page, a
+   dated generator changes it, install that one file, and it is checked and
+   reverted by itself on failure (`scripts/page-import.sh`,
+   `page-imports/README.md`). Full pushes stay for shared components, app
+   settings, new pages and promotes.
+
    Away from the keyboard? Type `agent mode on` in the Claude Code chat and
    the agent may pull, push and update the template for the next 8 hours,
    through a gated wrapper with an exact drift check (RUNBOOK §3c).

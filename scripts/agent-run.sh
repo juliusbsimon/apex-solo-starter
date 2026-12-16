@@ -9,6 +9,8 @@
 #        agent-run.sh push [-full] [-backup]
 #        agent-run.sh update
 #        agent-run.sh migrate <db/migrations/file.sql> [...] [ADMIN_CONN]
+#        agent-run.sh pages-export <PAGE> [PAGE...]
+#        agent-run.sh pages-install <page-imports/App<ID>/pages/page_NNNNN_stamp.sql>
 #
 # Unattended means fail-safe: wherever the human scripts would ASK, this
 # refuses and says why. In detail:
@@ -26,6 +28,13 @@
 #   * update refuses on a dirty tree; accepts the stamped defaults.
 #   * migrate only committed files under db/migrations/; the ledger and
 #            compile gate of migrate.sh apply as usual.
+#   * pages-export   (scope "pages") page-import.sh export for the default
+#            app: writes only page-imports/App<ID>/export/.
+#   * pages-install  (scope "pages") page-import.sh install of ONE committed
+#            page file under page-imports/App<ID>/pages/, into the default
+#            app only: drift check, install, verify, automatic revert on any
+#            failure. Never promotes. Afterwards it pulls when "pull" is
+#            allowed too, so apex/ and the baseline match the Builder.
 # Every action is appended to tmp/agent-runs.log.
 #
 # Everything lives in main(), called on the LAST line: bash then has the
@@ -48,11 +57,11 @@ main() {
   local action="${1:-}"; shift || true
   case "$action" in
     status)  mode_status; return 0 ;;
-    pull|push|update|migrate) ;;
-    *) echo "usage: agent-run.sh status | pull | push [-full] [-backup] | update | migrate <files> [ADMIN_CONN]" >&2; return 2 ;;
+    pull|push|update|migrate|pages-export|pages-install) ;;
+    *) echo "usage: agent-run.sh status | pull | push [-full] [-backup] | update | migrate <files> [ADMIN_CONN] | pages-export <PAGE>... | pages-install <page file>" >&2; return 2 ;;
   esac
 
-  require_scope "$action"
+  require_scope "${action%%-*}"   # pages-export / pages-install need scope "pages"
   # one agent action at a time (two imports racing would be a mess)
   exec 9>"$REPO/tmp/.agent-run.lock"
   flock -n 9 || { echo "another agent-run.sh is still running" >&2; return 1; }
@@ -61,7 +70,7 @@ main() {
   trap 'log "END   '"$action"' rc=$?"' EXIT
   # called plainly, NOT as `do_x || rc=$?`: inside an || list bash switches
   # set -e off for the whole function, and a failed import would carry on
-  "do_$action" "$@"
+  "do_${action//-/_}" "$@"
 }
 
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
@@ -241,6 +250,44 @@ do_migrate() {
   echo
   echo "Next (agent): check dba_errors and INVALID objects with scripts/ro.sh, then commit"
   echo "db/migrations/applied-$CONN.txt with message db(...): ..."
+}
+
+do_pages_export() {
+  [[ $# -ge 1 ]] || { echo "usage: agent-run.sh pages-export <PAGE> [PAGE...]" >&2; return 2; }
+  local p
+  for p in "$@"; do
+    [[ "$p" =~ ^[0-9]{1,6}$ ]] || { echo "REFUSED: $p is not a page number (connection and app are fixed in agent mode)" >&2; return 2; }
+  done
+  bash "$REPO/scripts/page-import.sh" export -agent "$@" < /dev/null
+  echo "Next (agent): write the dated generator, scripts/page-build.sh it, add the versions entry,"
+  echo "commit (export, generator, both page files, versions file), then agent-run.sh pages-install <page file>."
+}
+
+do_pages_install() {
+  [[ $# -eq 1 ]] || { echo "usage: agent-run.sh pages-install <page-imports/App$APP_ID/pages/page_NNNNN_stamp.sql>" >&2; return 2; }
+  local rel
+  [[ -f "$1" ]] || { echo "no such file: $1" >&2; return 2; }
+  rel="$(realpath --relative-to="$REPO" "$1")"
+  [[ "$rel" =~ ^page-imports/App${APP_ID}/pages/page_[0-9]{5}_[0-9]{8}_[0-9]{4}\.sql$ ]] \
+    || { echo "REFUSED: agent mode installs only page-imports/App$APP_ID/pages/page_<NNNNN>_<YYYYMMDD_HHMM>.sql (not $rel)" >&2; return 2; }
+  if [[ -n "$(git status --porcelain -- page-imports)" ]]; then
+    echo "REFUSED: page-imports/ has uncommitted changes. Commit the export, generator, page files and versions file first:" >&2
+    git status --short -- page-imports >&2
+    return 1
+  fi
+  local rc=0
+  bash "$REPO/scripts/page-import.sh" install -agent "$rel" < /dev/null || rc=$?
+  [[ $rc -eq 0 ]] || return $rc
+  # the Builder changed: re-export so apex/ and the push baseline match it
+  if [[ " $(token_get scopes) " == *" pull "* ]]; then
+    echo "== post-install pull (repo and baseline now match the Builder) =="
+    do_pull
+    apex_dirty && echo "Commit what the pull brought in: chore(apex): pull after page import ($rel)"
+  else
+    rm -f "$BASELINE"
+    echo "NOTE: 'pull' is not allowed in this agent mode, so apex/ no longer matches the Builder."
+    echo "      Baseline cleared; ask the human to pull (or to allow it: agent mode on [hours] pull pages)."
+  fi
 }
 
 main "$@"; exit $?

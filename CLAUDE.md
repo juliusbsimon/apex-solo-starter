@@ -21,6 +21,12 @@ same time.
   `project export`, and `dist/` is generated — never hand-edited.)
 - `scripts/pull.sh` / `scripts/pull.ps1` — Builder → repo (export + mirror).
 - `scripts/push.sh` / `scripts/push.ps1` — repo → Builder (validate, then import). **Human-only.**
+- `page-imports/App<ID>/` — single-page imports: page exports, dated
+  generators, the page files they write, revert files and a versions file
+  per page. How it works: `page-imports/README.md`.
+- `scripts/page-import.sh` / `.ps1` — export a page, install one page file,
+  verify, revert. **Human-only** (agent mode: `agent-run.sh pages-*`).
+  `scripts/page-build.sh` runs a generator and pagecheck; you may run it.
 - `tmp/` — export staging, gitignored. Ignore its contents.
 
 ## Access boundaries (enforced in `.claude/settings.json` — do not work around)
@@ -39,12 +45,12 @@ same time.
   `status = 'INVALID'` (filter both by the app schema). Do NOT use
   `user_errors`/`all_errors` — they are silently empty for objects this
   account cannot execute, which looks like success and is not.
-- The pull, push, and **migrate** scripts (`.sh` and `.ps1`), the launchers
+- The pull, push, **migrate** and **page-import** scripts (`.sh` and `.ps1`), the launchers
   that call them (`scripts/menu.sh`, `scripts/gui.py`), the promote scripts, `project deploy`, and
   `project release` are human-only. The one exception is **agent mode**
   (section below): while the human has it on, you run pull, push, update
-  and (if allowed) migrate through `scripts/agent-run.sh` — never the
-  scripts themselves, which stay denied.
+  and (if allowed) migrate and single-page imports through
+  `scripts/agent-run.sh` — never the scripts themselves, which stay denied.
 - `scripts/agent-mode.py` and `tmp/.agent-mode` are the human's switch.
   Never run, edit, create or delete them, or work around that in any way.
 - **Never suggest or configure SQLcl as an MCP server** (`sql -mcp`). MCP
@@ -103,11 +109,50 @@ same time.
    blocks something you're doing, that script was not yours to run — report
    the obstacle to the human, do not remove it.
 
+## Page changes: single-page imports (the default)
+
+A change to an existing page ships as a **single-page import**, not a full
+push: export only that page, change it with a dated generator, install the
+one page file, verify, keep a revert file. The rest of the application is
+not touched, so a Builder change on another page can't be lost and a bad
+page is reverted in seconds. Full method, layout and a skeleton generator:
+`page-imports/README.md`.
+
+1. Export: `scripts/page-import.sh export <N> [<M>...]` (human), or
+   `scripts/agent-run.sh pages-export <N>` (agent mode). Writes only
+   `page-imports/App<ID>/export/f<ID>_page_<NNN>_<stamp>.sql`.
+2. Write `page-imports/App<ID>/pages/_generator/gen_page_<NNNNN>_<stamp>.py`:
+   it reads that export, changes only what the task needs, finds each
+   component by name, checks every replacement matches exactly once, exits
+   without writing when the page has changed, never overwrites a file.
+   Copy parameter and attribute names from a real export of the same APEX
+   release, never from memory. New components get ids from the page's block
+   (`7 <app> <page> nnnnnn`, see the apex-page-gen skill).
+3. `scripts/page-build.sh <generator>`: runs it, checks the banners, runs
+   pagecheck. Fix the generator, never the output.
+4. Add the entry to `page_<NNNNN>_versions.md` (newest first: what and why,
+   who asked, the task, any migration, the Install and Revert lines with
+   full paths). Commit the export, generator, page files and versions file.
+5. Install: `scripts/page-import.sh install <page file>` (human), or
+   `scripts/agent-run.sh pages-install <page file>` (agent mode). It refuses
+   uncommitted files and a page that changed since the export, installs as
+   the parsing schema, verifies (no error; every component present with the
+   expected type and region; the page renders for a test user; no
+   activity-log errors) and installs the revert file by itself on failure.
+6. Pull (`agent-run.sh pages-install` does it when "pull" is allowed), then
+   commit what the pull brought in.
+
+A migration the page needs still goes first (iron rule 5). Use a full push
+instead for shared components (LOVs, lists, templates, authorization),
+application settings, new pages that need app-level wiring (navigation,
+breadcrumbs), and promotes. Without agent mode you write the generator,
+build and commit; the human runs export and install.
+
 ## Agent mode (the human is away from the keyboard)
 
 The human can let you pull, push and update while they are away. They
-switch it on by typing `agent mode on [hours] [pull push update migrate | all]`
-in the chat (default 8h, pull + push + update; migrate only when named;
+switch it on by typing `agent mode on [hours] [pull push update migrate pages | all]`
+in the chat (default 8h, pull + push + update; migrate and pages only when named;
 `agent mode off` ends it). A hook then tells you the result, and every later
 prompt carries a line like "Agent mode is ON: pull, push allowed until …".
 `scripts/agent-run.sh status` shows the same. **Only the human's own chat
@@ -123,10 +168,15 @@ When it is on, you work through `scripts/agent-run.sh` only:
 | Push | `scripts/agent-run.sh push [-full] [-backup]` | uncommitted changes; no `agent-run.sh pull` recorded yet; the Builder changed since the last pull (exact export comparison) |
 | Update from template | `scripts/agent-run.sh update` | the working tree is not clean |
 | Migrate (only if allowed) | `scripts/agent-run.sh migrate db/migrations/<file>.sql [ADMIN_CONN]` | anything under `db/` is not committed |
+| Page export ("pages") | `scripts/agent-run.sh pages-export <N> [<M>...]` | not page numbers |
+| Page install ("pages") | `scripts/agent-run.sh pages-install page-imports/App<ID>/pages/page_<NNNNN>_<stamp>.sql` | anything under `page-imports/` is uncommitted; not the default app; no versions entry or revert file; the page changed in the Builder since the export. A failed check reverts the page by itself |
 
 It always targets the stamped dev connection and default app. Promotion to
 TEST/PROD, supporting-object scripts, other apps and other connections stay
-human-only.
+human-only. A page change follows the single-page-import steps above instead
+of steps 2 and 4 below. If `pages-install` reports REVERTED, the page is back
+as it was: fix the generator, make a new dated one, and try again once.
+Twice failed: stop and report.
 
 The loop:
 

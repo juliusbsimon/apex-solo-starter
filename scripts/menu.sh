@@ -23,6 +23,11 @@ while true; do
   7) Commit & push to git (prompts for a message)
   8) Refresh RO grants (promptless, needs admin conn)
   9) PROMOTE working copy over the main app (backup + typed confirm)
+  --- single-page imports (page-imports/README.md) ---
+  e) Page export    export page(s) of the app to page-imports/App<ID>/export/
+  b) Page build     run a page generator, then pagecheck what it wrote
+  i) Page install   drift check, install, verify; reverts by itself on failure
+  r) Page revert    install a page file's revert (_live) file and verify
   q) Quit
 MENU
   read -rp "> " choice
@@ -61,6 +66,24 @@ MENU
       run git add -A
       run git commit -m "$msg"
       run git push
+      ;;
+    e|E)
+      read -rp "Page number(s), space-separated: " -a pages
+      [[ ${#pages[@]} -gt 0 ]] || { echo "nothing chosen"; continue; }
+      run scripts/page-import.sh export "${pages[@]}"
+      ;;
+    b|B)
+      ls -1t page-imports/App*/pages/_generator/gen_page*_*.py 2>/dev/null | head -10 || true
+      read -rp "Generator (path, newest listed first): " gen
+      [[ -n "$gen" ]] || { echo "aborted"; continue; }
+      run scripts/page-build.sh "$gen"
+      ;;
+    i|I|r|R)
+      ls -1t page-imports/App*/pages/page_*.sql 2>/dev/null | grep -v '_live\.sql$' | head -10 || true
+      read -rp "Page file (the new one, not _live; newest listed first): " pf
+      [[ -n "$pf" ]] || { echo "aborted"; continue; }
+      if [[ "$choice" == [iI] ]]; then run scripts/page-import.sh install "$pf"
+      else run scripts/page-import.sh revert "$pf"; fi
       ;;
     q|Q) exit 0 ;;
     *) echo "?" ;;

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """HUMAN-ONLY switch for agent mode: lets the agent pull, push, update from
-the template (and, if you name it, run migrations) through
-scripts/agent-run.sh while you are away from the keyboard.
+the template (and, if you name them, run migrations and single-page imports)
+through scripts/agent-run.sh while you are away from the keyboard.
 
 Two ways to switch it, both human-only:
 
   1. In the Claude Code chat (works from your phone): start a message with
          agent mode on                  8 hours, pull + push + update
          agent mode on 4h pull push     pick the time and what is allowed
-         agent mode on 12h all          all = pull push update migrate
+         agent mode on 4h pull pages    single-page imports (+ the pull after)
+         agent mode on 12h all          all = pull push update migrate pages
          agent mode off
          agent mode status
      A short lead-in is fine ("ok agent mode on", "yes, agent mode off");
@@ -26,7 +27,9 @@ Two ways to switch it, both human-only:
 The switch is a token file, tmp/.agent-mode (gitignored, local to this
 checkout): one key=value per line, read by agent-run.sh on every call.
 Time limit: default 8h, max 24h; renew from the chat at any time.
-Scopes: pull, push, update (default set) and migrate (only when named).
+Scopes: pull, push, update (default set); migrate and pages only when named.
+pages = agent-run.sh pages-export / pages-install (single-page imports into
+the default app, verified, reverted automatically on failure).
 Promotion to TEST/PROD is never part of agent mode.
 
 The agent is denied any command naming this file or the token
@@ -42,7 +45,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOKEN = os.path.join(REPO, "tmp", ".agent-mode")
 DEFAULT_SCOPES = ["pull", "push", "update"]
-ALL_SCOPES = ["pull", "push", "update", "migrate"]
+ALL_SCOPES = ["pull", "push", "update", "migrate", "pages"]
 DEFAULT_HOURS = 8
 MAX_HOURS = 24
 # a short lead-in is fine: "ok agent mode on", "yes, agent mode off"
@@ -189,7 +192,7 @@ def main(argv):
         elif verb == "status":
             print(describe())
         else:
-            print("usage: agent-mode.py on [4h] [pull push update migrate | all] | off | status",
+            print("usage: agent-mode.py on [4h] [pull push update migrate pages | all] | off | status",
                   file=sys.stderr)
             return 2
     except ValueError as e:

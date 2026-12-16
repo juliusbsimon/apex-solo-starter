@@ -141,6 +141,25 @@ def build_cmd(cid, req):
             argv.append(ws)
     return argv, None
 
+def page_import_files():
+    """Generators and installable page files under page-imports/ (newest
+    first). The page-import buttons accept only paths from these lists."""
+    def newest(pattern):
+        files = glob.glob(os.path.join(REPO, pattern))
+        files.sort(key=lambda f: os.path.getmtime(f), reverse=True)
+        return [os.path.relpath(f, REPO).replace(os.sep, "/") for f in files]
+    gens = newest("page-imports/App*/pages/_generator/gen_page*_*.py")
+    pages = [f for f in newest("page-imports/App*/pages/page_*.sql")
+             if not f.endswith("_live.sql")]
+    return gens, pages
+
+
+def page_import_cmd(sub, args):
+    """argv for scripts/page-import.sh (bash) or page-import.ps1 (Windows)."""
+    return ((PS + ["scripts\\page-import.ps1", sub] + args) if WIN
+            else ["bash", "scripts/page-import.sh", sub] + args)
+
+
 def draft_message():
     """Subject + body drafted from git status, in the repo's commit style
     (feat(p53): ... / db(mig): ... / chore(apex): ...). A draft, not a
@@ -301,6 +320,18 @@ PAGE = r"""<!doctype html><meta charset="utf-8">
  <button class=act onclick="migrate()">Run migration(s)</button>
  <button class=act onclick="refreshGrants()" title="promptless db/refresh-claude-ro-grants.sql as the admin conn">Refresh RO grants</button>
 </div>
+<div style="margin-top:6px;padding:6px;border:1px solid #357">
+ <b style="color:#6cf">Single-page import</b>
+ <small class=meta>(page-imports/README.md: export, write the generator, build, commit, install)</small><br>
+ page(s): <input id=piPages size=10 placeholder="e.g. 71 72">
+ <button class=act onclick="pi('page-export')" title="exports the page(s) to page-imports/App&lt;ID&gt;/export/ - writes nothing else">Export page(s)</button>
+ <button onclick="piList()" title="re-read page-imports/">&#8635;</button><br>
+ generator: <select id=piGen style="width:auto;max-width:60%%"></select>
+ <button class=act onclick="pi('page-build')" title="runs the generator, then pagecheck on the new page file">Build</button><br>
+ page file: <select id=piFile style="width:auto;max-width:60%%"></select>
+ <button class=act onclick="pi('page-install')" title="committed files only: drift check, install, verify (components, open as a test user, activity log); installs the revert file by itself on any failure">Install + verify</button>
+ <button class=act onclick="pi('page-revert')" style="color:#f66" title="installs this page file's revert (_live) file and verifies it">Revert</button>
+</div>
 <div style="margin-top:6px;padding:6px;border:1px solid #733">
  <b style="color:#f66">Promote</b> the selected/default app (a working copy) over main app id
  <input id=promoteTarget size=6 placeholder="e.g. 102">
@@ -373,6 +404,19 @@ async function promote(){
   const b={id:'promote',target:t,app:appsel(),ws:document.getElementById('wsin').value,
            supobj:document.getElementById('promoteSupObj').checked};
   const r=await post('/run',b);if(!r.ok)alert(r.err);}
+async function pi(id){
+  const b={id};
+  if(id==='page-export'){b.pages=document.getElementById('piPages').value.trim().split(/[\s,]+/).filter(x=>x);
+    if(!b.pages.length){alert('enter page number(s)');return;}}
+  if(id==='page-build')b.gen=document.getElementById('piGen').value;
+  if(id==='page-install'||id==='page-revert')b.file=document.getElementById('piFile').value;
+  if(id==='page-revert'&&!confirm('Install the revert (_live) file for '+b.file+'?'))return;
+  const r=await post('/run',b);if(!r.ok)alert(r.err);}
+async function piList(){const r=await (await fetch('/pageimports')).json();
+  [['piGen',r.generators],['piFile',r.pages]].forEach(([id,list])=>{
+    const s=document.getElementById(id);s.innerHTML='';
+    (list.length?list:['(none yet)']).forEach(f=>{const o=document.createElement('option');
+      o.value=list.length?f:'';o.textContent=f;s.appendChild(o);});});}
 async function answer(a){await post('/send',{line:a});}
 // remember the admin conn across reloads (localhost page, harmless value)
 const adm=document.getElementById('adm');
@@ -389,7 +433,7 @@ async function tick(){
     const nearBottom=out.scrollHeight-out.scrollTop-out.clientHeight<48;
     feed(r.chunks.join(''));n=r.next;
     if(nearBottom)out.scrollTop=out.scrollHeight;}
-  if(wasRunning&&!r.running){migs();tpl();}
+  if(wasRunning&&!r.running){migs();tpl();piList();}
   if(!wasRunning&&r.running)t0=Date.now();
   wasRunning=r.running;
   const lastBits=(out.lastChild&&out.lastChild.previousSibling?
@@ -429,7 +473,7 @@ async function tpl(){try{const r=await (await fetch('/template')).json();
   document.getElementById('tpl').hidden=!r.line;
   document.getElementById('tplmsg').textContent=r.line;
   document.getElementById('tplbtn').hidden=!(r.line&&r.canUpdate);}catch(e){}}
-apps();migs();tpl();tick();
+apps();migs();tpl();piList();tick();
 </script>"""
 
 
@@ -454,6 +498,9 @@ class H(BaseHTTPRequestHandler):
             self._json({"msg": draft_message()})
         elif self.path.startswith("/template"):
             self._json({"line": template_status(), "canUpdate": not WIN})
+        elif self.path.startswith("/pageimports"):
+            gens, pages = page_import_files()
+            self._json({"generators": gens, "pages": pages})
         elif self.path.startswith("/apps"):
             self._json({"apps": list_apps(), "conn": default_conn()})
         elif self.path.startswith("/migrations"):
@@ -518,6 +565,24 @@ class H(BaseHTTPRequestHandler):
                             return self._json({"ok": False, "err": "could not read the stamped connection"})
                         argv += [app or "__APP__", conn] + ([ws] if ws else [])
                 ok = start(argv, "PROMOTE over " + target)
+            elif cid in ("page-export", "page-build", "page-install", "page-revert"):
+                gens, pages = page_import_files()
+                if cid == "page-export":
+                    nums = [str(x).strip() for x in req.get("pages", [])]
+                    if not nums or not all(n.isdigit() and len(n) <= 6 for n in nums):
+                        return self._json({"ok": False, "err": "page numbers only"})
+                    argv = page_import_cmd("export", nums)
+                elif cid == "page-build":
+                    gen = req.get("gen", "")
+                    if gen not in gens:
+                        return self._json({"ok": False, "err": "pick a generator from the list"})
+                    argv = page_import_cmd("build", [gen])
+                else:
+                    f = req.get("file", "")
+                    if f not in pages:
+                        return self._json({"ok": False, "err": "pick a page file from the list"})
+                    argv = page_import_cmd("install" if cid == "page-install" else "revert", [f])
+                ok = start(argv, cid)
             elif cid == "refresh-grants":
                 admin = (req.get("admin") or "").strip()
                 if not admin or not SAFE.match(admin):

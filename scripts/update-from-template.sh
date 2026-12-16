@@ -18,7 +18,8 @@
 #     local copy is replaced too, but LAST and via mv — see end of file),
 #     .claude/settings.json, db/create-claude-ro.sql,
 #     db/refresh-claude-ro-grants.sql, db/migrations/README.md,
-#     RUNBOOK.md, GETTING-STARTED.md
+#     RUNBOOK.md, GETTING-STARTED.md, page-imports/README.md (the
+#     single-page-import method; the project's own files there are untouched)
 #   RECORDED: .template-version (the template commit this project matches;
 #     pull/push/the GUI compare it with the template and say when it's behind)
 #   ADDED IF MISSING: scripts/prod-promote/*, templates/README.md,
@@ -117,6 +118,10 @@ if [[ -f "$STARTER/db/refresh-claude-ro-grants.sql" ]]; then
 fi
 cp "$STARTER/db/migrations/README.md" db/migrations/
 cp "$STARTER/RUNBOOK.md" "$STARTER/GETTING-STARTED.md" .
+if [[ -f "$STARTER/page-imports/README.md" ]]; then
+  mkdir -p page-imports
+  cp "$STARTER/page-imports/README.md" page-imports/
+fi
 STAMP_LIST+=(db/create-claude-ro.sql RUNBOOK.md)
 if [[ -f db/refresh-claude-ro-grants.sql ]]; then
   STAMP_LIST+=(db/refresh-claude-ro-grants.sql)
