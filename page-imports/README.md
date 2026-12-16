@@ -11,6 +11,7 @@ that need app-level wiring (navigation menu, breadcrumbs), and promotes.
 ## Layout
 
 ```
+page-imports/target.conf                            optional: where imports go (see below)
 page-imports/App<APP>/
   export/f<APP>_page_<NNN>_<YYYYMMDD_HHMM>.sql      exports, never overwritten
   pages/_generator/gen_page_<NNNNN>_<YYYYMMDD_HHMM>.py   one dated generator per change
@@ -18,6 +19,27 @@ page-imports/App<APP>/
   pages/page_<NNNNN>_<export stamp>_live.sql           the export unchanged: the revert file
   pages/page_<NNNNN>_versions.md                       newest first, Install and Revert lines
 ```
+
+## Target
+
+By default `page-import.sh` uses the app and connection `push.sh` uses. When
+this repo's page imports go to another app (for example production, while
+`push.sh` serves a working copy), say so in a committed
+`page-imports/target.conf`:
+
+```
+# Single-page imports go to production app 102 (push.sh serves working copy 100)
+app=102
+conn=mcc_prod
+schema=MCC_PROD
+```
+
+`install` always takes the app from the page file (its `App<ID>` folder);
+`target.conf` sets the default for `export` and the connection. Agent mode
+ignores it: the agent exports and installs only into the stamped dev app.
+After an import into an app that `apex/` does not track, a pull doesn't show
+the change: bring it across to the tracked app before that app's next push
+or promote.
 
 ## The six steps
 

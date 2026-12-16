@@ -235,6 +235,8 @@ scripts/pull.sh && git add -A && git commit -m "chore(apex): pull after page imp
 
 If any check fails, it installs the page's revert file (the export, unchanged) and runs the same checks on that. Every step goes to `tmp/page-imports.log`, and the script prints the Install and Revert lines it used. `page-import.sh verify <file>` reruns the checks; `page-import.sh revert <file>` puts the page back by hand. The same buttons are in the menu (`e`, `b`, `i`, `r`) and the GUI (**Single-page import** row). On Windows, `page-import.ps1` runs the bash script through WSL or Git Bash.
 
+Imports go to the app `push.sh` uses, unless a committed `page-imports/target.conf` names another (`app=`, `conn=`, `schema=`), for example production while `push.sh` serves a working copy. Agent mode always uses the stamped app. After an import into an app `apex/` doesn't track, bring the change across to the tracked app before its next push or promote.
+
 Use a full push instead for shared components (LOVs, lists, templates, authorization schemes), application settings, new pages that need app-level wiring (navigation menu, breadcrumbs), and promotes. A migration the page needs still runs first.
 
 ### Database code — two tiers, pick by project

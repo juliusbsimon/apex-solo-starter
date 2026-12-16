@@ -142,7 +142,9 @@ page is reverted in seconds. Full method, layout and a skeleton generator:
 6. Pull (`agent-run.sh pages-install` does it when "pull" is allowed), then
    commit what the pull brought in.
 
-A migration the page needs still goes first (iron rule 5). Use a full push
+The target is the app `push.sh` uses unless `page-imports/target.conf` names
+another (see the README); agent mode always uses the stamped app. A
+migration the page needs still goes first (iron rule 5). Use a full push
 instead for shared components (LOVs, lists, templates, authorization),
 application settings, new pages that need app-level wiring (navigation,
 breadcrumbs), and promotes. Without agent mode you write the generator,

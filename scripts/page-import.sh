@@ -33,8 +33,12 @@
 # apex_workspace_activity_log errors for the page since the install.
 # Opening the page runs its before-header processes, as a real visit would.
 #
-# Defaults are the stamped connection and app (like push.sh). The app id is
-# read from the page file and must match its page-imports/App<ID> folder.
+# Target: page-imports/target.conf when it exists (app=, conn=, schema=; for
+# repos whose imports go to another app than push.sh's, e.g. production when
+# push.sh serves a working copy), otherwise the stamped connection and app
+# (like push.sh). The app id is read from the page file and must match its
+# page-imports/App<ID> folder. Agent mode ignores target.conf: it always
+# uses the stamped dev connection and app.
 # Every step is appended to tmp/page-imports.log.
 #
 # Everything lives in main(), called on the LAST line (see agent-run.sh).
@@ -53,6 +57,7 @@ main() {
   CHECK_USER="${PAGE_CHECK_USER:-PAGE_IMPORT_CHECK}"
   AGENT=0; FORCE=0
   mkdir -p tmp "$WORK"
+  load_target || return 2
 
   local cmd="${1:-}"; shift || true
   # -agent is passed by agent-run.sh only: fixed connection and app, no -force
@@ -68,7 +73,7 @@ main() {
     shift
   done
   if [[ $AGENT -eq 1 ]]; then
-    CONN="__CONN__"; APP_ID="__APP_ID__"
+    CONN="__CONN__"; APP_ID="__APP_ID__"   # never target.conf: the agent's target is fixed
     [[ $FORCE -eq 0 ]] || { echo "REFUSED: -force is human-only" >&2; return 2; }
   fi
   [[ "$CONN" =~ ^[A-Za-z0-9_.$#@-]{1,128}$ ]] || { echo "invalid connection name: $CONN" >&2; return 2; }
@@ -85,6 +90,26 @@ main() {
     revert)  do_revert "${args[@]}" ;;
     *) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//' >&2; return 2 ;;
   esac
+}
+
+# page-imports/target.conf: key=value lines (app, conn, schema), # comments
+load_target() {
+  T_APP="$APP_ID"; T_CONN="$CONN"; T_SCHEMA="$SCHEMA"
+  local f="$REPO/page-imports/target.conf" k v
+  [[ -f "$f" ]] || return 0
+  while IFS='=' read -r k v; do
+    k="${k//[[:space:]]/}"; v="${v%%#*}"; v="${v//[[:space:]]/}"
+    case "$k" in
+      ''|\#*) ;;
+      app)    T_APP="$v" ;;
+      conn)   T_CONN="$v" ;;
+      schema) T_SCHEMA="$v" ;;
+      *) echo "page-imports/target.conf: unknown key '$k' (app, conn, schema)" >&2; return 1 ;;
+    esac
+  done < "$f"
+  [[ "$T_APP" =~ ^[0-9]+$ && "$T_CONN" =~ ^[A-Za-z0-9_.$#@-]{1,128}$ && "$T_SCHEMA" =~ ^[A-Za-z0-9_$#]{1,128}$ ]] \
+    || { echo "page-imports/target.conf: app must be a number, conn and schema plain names" >&2; return 1; }
+  APP_ID="$T_APP"; CONN="$T_CONN"; SCHEMA="$T_SCHEMA"
 }
 
 log() { echo "$(date '+%F %T') ${AGENT_TAG:-}$*" >> "$LOG"; }
@@ -285,7 +310,12 @@ do_install() {
       say "INSTALLED and verified: $f"
       echo
       echo "Done. Lines used:"; print_lines "$f" "$rev"
-      echo "Next: pull (agent: agent-run.sh pull) so apex/ matches what the import put in, then commit."
+      if [[ "$FILE_APP" == "__APP_ID__" ]]; then
+        echo "Next: pull (agent: agent-run.sh pull) so apex/ matches what the import put in, then commit."
+      else
+        echo "Next: apex/ tracks app __APP_ID__, not $FILE_APP, so a pull won't show this change. Bring it across"
+        echo "      to __APP_ID__ before its next push or promote (see CLAUDE.md), then pull and commit."
+      fi
       return 0
     fi
     say "VERIFY FAILED after install: $f"
