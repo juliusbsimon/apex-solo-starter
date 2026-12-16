@@ -28,7 +28,7 @@
 #     template versions land beside them as *.template.new ONLY when they
 #     genuinely differ after stamping.
 set -euo pipefail
-[[ -d .git && -d apex ]] || { echo "run from the project root" >&2; exit 1; }
+[[ -e .git && -d apex ]]   # .git is a file in a git worktree || { echo "run from the project root" >&2; exit 1; }
 SELF="update-from-template.sh"
 
 if [[ -n "${STARTER:-}" ]]; then
