@@ -68,6 +68,9 @@ generator). It then installs, and verifies:
    needed: `apex_session.create_session` creates a session for a name, and
    `wwv_flow.show` renders the page as ORDS would. A page behind an
    authorization scheme refuses that user; this is reported, not failed on.
+   An app whose own sign-in check looks the user up (for example "Your session
+   has ended" for an unknown name) fails this check: set `PAGE_CHECK_USER` to a
+   real, active account of that app when you install.
    Opening the page runs its before-header processes, like a real visit;
 4. `apex_workspace_activity_log` has no errors for the page since the install.
 

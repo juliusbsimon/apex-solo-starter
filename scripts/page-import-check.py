@@ -85,7 +85,19 @@ def literal(raw):
 def norm(t):
     """Type codes: the export says NATIVE_PLSQL, the views say PLSQL."""
     t = (t or '').strip().upper()
-    return t[7:] if t.startswith('NATIVE_') else t
+    t = t[7:] if t.startswith('NATIVE_') else t
+    return 'SESSION_STATE' if t.startswith('CLEAR_CACHE_') else t  # the views name what the process clears
+
+
+def same_set(exp, act):
+    """True when every expected (type, parent) pairs up with one found. What the
+    file does not set matches anything. Pairs one by one, so two regions with
+    the same name (one with a type, one without) are each compared properly."""
+    if not exp:
+        return not act
+    (t, par), rest = exp[0], exp[1:]
+    return any((not t or t == a[0]) and (not par or par == a[1]) and same_set(rest, act[:i] + act[i + 1:])
+               for i, a in enumerate(act))
 
 
 def meta(text):
@@ -118,13 +130,19 @@ def expected(text):
         return regions[m.group(1)][0] if m.group(1) in regions else '#' + m.group(1)
 
     out = []
+    current = ''                        # the region created last
     for proc, p in all_calls:
+        if proc in REGION_CALLS:
+            rid = ID.search(p.get('p_id', ''))
+            current = rid.group(1) if rid else ''
         if proc == 'wwv_flow_imp_page.create_region_column':
             # interactive grid columns only: that is the view we compare with
+            # (26.1 leaves p_region_id out: the column belongs to the region before it)
             m = ID.search(p.get('p_region_id', ''))
+            region = m.group(1) if m else current
             name = literal(p.get('p_name'))
-            if m and name is not None and regions.get(m.group(1), ('', ''))[1] == 'NATIVE_IG':
-                out.append(('igcol', name, norm(literal(p.get('p_item_type'))), regions[m.group(1)][0]))
+            if name is not None and regions.get(region, ('', ''))[1] == 'NATIVE_IG':
+                out.append(('igcol', name, norm(literal(p.get('p_item_type'))), regions[region][0]))
             continue
         if proc not in KINDS:
             continue
@@ -162,17 +180,19 @@ def compare(exp_path, act_path):
     def group(items):
         g = {}
         for k, n, t, par in items:
-            g.setdefault((k, n), []).append('%s in %s' % (t or '-', par or '-'))
+            g.setdefault((k, n), []).append((t, par))
         return g
+    def show(pairs):
+        return ', '.join(sorted('%s in %s' % (t or '-', par or '-') for t, par in pairs))
     ge, ga = group(exp), group(act)
     for key in sorted(set(ge) | set(ga)):
         e, a = ge.get(key, []), ga.get(key, [])
         kind, name = key
         if len(e) != len(a):
             problems.append('%-10s %-40s expected %d, found %d' % (kind, name, len(e), len(a)))
-        elif sorted(e) != sorted(a):
+        elif not same_set(sorted(e, reverse=True), a):
             problems.append('%-10s %-40s expected %s, found %s (type in parent region)'
-                            % (kind, name, ', '.join(sorted(e)), ', '.join(sorted(a))))
+                            % (kind, name, show(e), show(a)))
     n = len(exp)
     if problems:
         print('MISMATCH: %d of the components differ from the file:' % len(problems))
@@ -194,13 +214,15 @@ SQL_HEAD = ("set heading off feedback off pagesize 0 linesize 4000 trimspool on 
 
 def sql_components(app, page):
     w = 'where application_id = %d and page_id = %d' % (app, page)
-    # compare() blanks the type / parent wherever the file sets none
+    # compare() ignores the type / parent wherever the file sets none
     r = ('left join apex_application_page_regions r on r.application_id = x.application_id '
          'and r.page_id = x.page_id and r.region_id = x.region_id ')
     wx = w.replace('application_id', 'x.application_id').replace('page_id', 'x.page_id')
     return SQL_HEAD + (
         "select 'C|page|' || page_name || '||' from apex_application_pages %(w)s\n"
-        "union all select 'C|region|' || region_name || '|' || source_type_code || '|' || parent_region_name"
+        # source_type_code still uses pre-5.0 names (DYNAMIC_QUERY for an interactive report);
+        # this column holds the type exactly as the file does
+        "union all select 'C|region|' || region_name || '|' || source_type_plugin_static_id || '|' || parent_region_name"
         " from apex_application_page_regions %(w)s\n"
         "union all select 'C|item|' || x.item_name || '|' || x.display_as_code || '|' || r.region_name"
         " from apex_application_page_items x %(r)s %(wx)s\n"
@@ -211,15 +233,6 @@ def sql_components(app, page):
         "union all select 'C|da|' || dynamic_action_name || '||' from apex_application_page_da %(w)s\n"
         "union all select 'C|igcol|' || name || '|' || item_type || '|' || region_name from apex_appl_page_ig_columns %(w)s;\n"
     ) % {'w': w, 'wx': wx, 'r': r}
-
-
-def blank_types_where_file_has_none(exp_items, act_path):
-    """Rewrite the actual listing so a type or parent the file does not set is
-    not compared (the export leaves defaults out)."""
-    untyped = {(k, n) for k, n, t, par in exp_items if not t}
-    noparent = {(k, n) for k, n, t, par in exp_items if not par}
-    return [(k, n, '' if (k, n) in untyped else t, '' if (k, n) in noparent else par)
-            for k, n, t, par in parse_listing(act_path)]
 
 
 def sql_open(app, page, user):
@@ -343,12 +356,7 @@ def main(a):
     elif cmd == 'sql-components' and len(a) == 3:
         sys.stdout.write(sql_components(int(a[1]), int(a[2])))
     elif cmd == 'compare' and len(a) == 3:
-        exp = parse_listing(a[1])
-        act = blank_types_where_file_has_none(exp, a[2])
-        tmp = a[2] + '.cmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(lines_of(act)) + '\n')
-        return compare(a[1], tmp)
+        return compare(a[1], a[2])
     elif cmd == 'sql-open' and len(a) == 4:
         if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,60}', a[3]):
             die('invalid test user name')
