@@ -215,7 +215,7 @@ do_verify() {
   errs="$(grep '^ERR|' <<< "$out" || true)"
   # the test user is nobody: a page behind an authorization scheme refuses it.
   # That is not a broken page, so it is reported, not failed on.
-  auth="$(grep -iE "^ERR\|[^|]*\|$CHECK_USER\|.*(not authorized|insufficient privileges|authorization)" <<< "$errs" || true)"
+  auth="$(grep -iE "^ERR\|[^|]*\|$CHECK_USER\|.*(not authorized|insufficient privileges|authorization|access denied by (application|page) security check)" <<< "$errs" || true)"
   [[ -n "$auth" ]] && { echo "open: NOTE - the page needs an authorization the test user does not have; open it yourself to see it:"; sed 's/^ERR|/  /' <<< "$auth" | cut -c1-300; }
   errs="$(grep -v -F -x -f <(printf '%s\n' "$auth") <<< "$errs" | grep . || true)"
   if [[ -n "$errs" ]]; then
